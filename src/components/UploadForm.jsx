@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { useAuth } from '../contexts/AuthContext.jsx'
+import { useNavigate } from 'react-router-dom'
 import { createPost } from '../api/users.js'
 import '../styles/UploadForm.css'
 
@@ -12,6 +14,8 @@ function readFileAsDataURL(file) {
 }
 
 export default function UploadForm() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
   const [file, setFile] = useState(null)
   const [url, setUrl] = useState('')
   const [title, setTitle] = useState('')
@@ -20,8 +24,23 @@ export default function UploadForm() {
   const [message, setMessage] = useState('')
   const [progress, setProgress] = useState(0)
   const [preview, setPreview] = useState('')
+  const [error, setError] = useState('')
 
-  const onFileChange = (e) => { const f=e.target.files?.[0]||null; setFile(f); if (f) { const reader=new FileReader(); reader.onload=()=>setPreview(reader.result); reader.readAsDataURL(f) } }
+  const onFileChange = (e) => {
+    const f = e.target.files?.[0] || null
+    setFile(f)
+    setError('')
+    if (f) {
+      if (f.size > 100 * 1024 * 1024) {
+        setError('File size must be less than 100MB')
+        setFile(null)
+        return
+      }
+      const reader = new FileReader()
+      reader.onload = () => setPreview(reader.result)
+      reader.readAsDataURL(f)
+    }
+  }
 
   const onPaste = (e) => {
     const pasted = e.clipboardData?.getData('text')
@@ -30,62 +49,160 @@ export default function UploadForm() {
 
   const submit = async (e) => {
     e.preventDefault()
+    
+    if (!user) {
+      navigate('/login')
+      return
+    }
+
+    setError('')
+    
+    if (!file && !url.trim()) {
+      setError('Please select a file or paste a URL')
+      return
+    }
+
+    if (!title.trim()) {
+      setError('Title is required')
+      return
+    }
+
     setSubmitting(true)
     setProgress(0)
     try {
-      const user = JSON.parse(localStorage.getItem('svapp_user') || 'null')
       let mediaUrl = url.trim()
       if (file) {
         mediaUrl = await readFileAsDataURL(file)
-        let p=0; await new Promise((resolve)=>{ const id=setInterval(()=>{ p=Math.min(100,p+10); setProgress(p); if(p>=100){ clearInterval(id); resolve() } },150) })
+        await new Promise((resolve) => {
+          let p = 0
+          const id = setInterval(() => {
+            p = Math.min(100, p + 10)
+            setProgress(p)
+            if (p >= 100) {
+              clearInterval(id)
+              resolve()
+            }
+          }, 150)
+        })
       } else {
-        let p=0; await new Promise((resolve)=>{ const id=setInterval(()=>{ p=Math.min(100,p+20); setProgress(p); if(p>=100){ clearInterval(id); resolve() } },120) })
+        await new Promise((resolve) => {
+          let p = 0
+          const id = setInterval(() => {
+            p = Math.min(100, p + 20)
+            setProgress(p)
+            if (p >= 100) {
+              clearInterval(id)
+              resolve()
+            }
+          }, 120)
+        })
       }
+
       const payload = {
         recordType: 'post',
         mediaUrl,
-        title: title.trim() || 'Untitled',
+        title: title.trim(),
         description: description.trim(),
         verified: false,
         subscribers: 0,
-        authorId: user?.id || null,
-        authorNickname: user?.nickname || 'Guest',
+        authorId: user.id,
+        authorNickname: user.nickname,
+        likedBy: [],
         createdAt: new Date().toISOString(),
       }
-      const saved = await createPost(payload)
-      setMessage('Posted successfully')
-      setFile(null); setUrl(''); setTitle(''); setDescription(''); setPreview(''); setProgress(0)
-      return saved
+      
+      await createPost(payload)
+      setMessage('Posted successfully! Redirecting...')
+      setTimeout(() => {
+        setFile(null)
+        setUrl('')
+        setTitle('')
+        setDescription('')
+        setPreview('')
+        setProgress(0)
+        navigate('/')
+      }, 1500)
     } catch (err) {
-      setMessage('Upload failed')
+      console.error('Upload error:', err)
+      setError('Upload failed. Please try again.')
     } finally {
       setSubmitting(false)
-      setTimeout(() => setMessage(''), 2000)
     }
   }
 
   return (
     <form className="upload-form" onSubmit={submit} onPaste={onPaste}>
       <div className="field-row">
-        <label className="field-label">File</label>
-        <input className="field-input" type="file" accept="video/*,image/*" onChange={onFileChange} />
-        {preview && (<div className="preview-box"><img src={preview} alt="preview" /></div>)}
+        <label className="field-label">Select File (Image or Video)</label>
+        <input 
+          className="field-input" 
+          type="file" 
+          accept="video/*,image/*" 
+          onChange={onFileChange}
+          disabled={submitting}
+        />
+        {preview && (
+          <div className="preview-box">
+            {file?.type.startsWith('video/') ? (
+              <video src={preview} controls />
+            ) : (
+              <img src={preview} alt="preview" />
+            )}
+          </div>
+        )}
       </div>
+
       <div className="field-row">
-        <label className="field-label">Paste URL</label>
-        <input className="field-input" placeholder="https://..." value={url} onChange={(e) => setUrl(e.target.value)} />
+        <label className="field-label">Or Paste Media URL</label>
+        <input 
+          className="field-input" 
+          placeholder="https://example.com/image.jpg" 
+          value={url} 
+          onChange={(e) => setUrl(e.target.value)}
+          disabled={submitting}
+        />
       </div>
+
       <div className="field-row">
-        <label className="field-label">Title</label>
-        <input className="field-input" value={title} onChange={(e) => setTitle(e.target.value)} />
+        <label className="field-label">Title <span className="required">*</span></label>
+        <input 
+          className="field-input" 
+          value={title} 
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Enter a catchy title..."
+          disabled={submitting}
+        />
       </div>
+
       <div className="field-row">
         <label className="field-label">Description</label>
-        <textarea className="field-textarea" rows={4} value={description} onChange={(e) => setDescription(e.target.value)} />
+        <textarea 
+          className="field-textarea" 
+          rows={4} 
+          value={description} 
+          onChange={(e) => setDescription(e.target.value)}
+          placeholder="Tell us about your post..."
+          disabled={submitting}
+        />
       </div>
-      {submitting && <div className="progress-track"><div className="progress-fill" style={{width: `${progress}%`}} /></div>}
-      <button className="primary-btn wide" type="submit" disabled={submitting}>{submitting ? 'Uploading...' : 'Submit'}</button>
+
+      {submitting && (
+        <div className="progress-track">
+          <div className="progress-fill" style={{ width: `${progress}%` }} />
+          <div className="progress-text">{progress}%</div>
+        </div>
+      )}
+
+      {error && <div className="upload-error">{error}</div>}
       {message && <div className="upload-message">{message}</div>}
+
+      <button 
+        className="primary-btn wide" 
+        type="submit" 
+        disabled={submitting || (!file && !url.trim())}
+      >
+        {submitting ? `Uploading... ${progress}%` : 'Upload'}
+      </button>
     </form>
   )
 }

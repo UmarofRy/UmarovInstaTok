@@ -1,5 +1,6 @@
 @import './styles/Global.css';
 @import './styles/Animations.css';
+@import './styles/Cursor.css';
 
 * {
   box-sizing: border-box;
